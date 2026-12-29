@@ -1,4 +1,44 @@
-# Regra é regra: o assistente virtual do Residencial Aurora
+# Assistente Virtual do Residencial Aurora
+
+## Arquitetura da implementação
+
+A API FastAPI é exposta por `app/main.py` e `app/api.py`. O agente principal `aurora_chat`, definido em `app/agents.py`, opera em `mode="chat"`, não possui tools de domínio e encaminha tarefas aos subagentes `reservas` e `visitantes`, ambos em `mode="single_turn"`. O especialista `regulamento` também é `single_turn` e é exposto ao principal por `AgentTool`; sua consulta é stateless e lê `dados/regulamento.md` sob demanda.
+
+As tools de domínio ficam nos especialistas. A API continua sendo a autoridade final para identidade, confirmações, persistência e concorrência: o modelo interpreta a intenção, mas não decide o que é permitido.
+
+## Garantias e localização no código
+
+1. **Confirmação para cobrança ou acesso** — `app/api.py`, nas rotas `/mensagens` e `/confirmacoes`, cria pendências para áreas tarifadas e visitantes. A execução só ocorre após aprovação; IDs inexistentes ou já respondidos retornam `409`.
+2. **Sessão vinculada ao apartamento** — `app/db.py` persiste o apartamento em `sessions`; `session()` e `execute()` em `app/api.py` usam esse valor, sem aceitar identidade escolhida pelo modelo.
+3. **Persistência no reinício** — `app/db.py` usa `storage/aurora.db` com SQLite WAL para sessões, eventos, reservas, visitantes e confirmações. `scripts/restore.ps1` é o único comando que recria o banco.
+4. **Regulamento consultado sob demanda** — `app/agents.py`, na tool `consultar_regulamento`, lê o arquivo somente durante a consulta. O agente principal não recebe o texto do regulamento em suas instruções.
+5. **Exclusividade na gravação** — `app/db.py` cria o índice único parcial `one_active_reservation` em `(area, data)`. `app/api.py` trata a violação transacional como recusa normal, evitando duplicidade sob concorrência.
+
+## Como rodar
+
+Requisitos: Python 3.12+, [uv](https://docs.astral.sh/uv/) e uma chave do Google AI Studio. Crie o ambiente a partir do exemplo, preenchendo apenas localmente:
+
+```powershell
+Copy-Item .env.example .env
+# edite .env e preencha GOOGLE_API_KEY
+uv sync
+```
+
+O ADK está fixado em `google-adk==2.13.0` no `pyproject.toml` e no `uv.lock`.
+
+Para restaurar as reservas e visitantes iniciais:
+
+```powershell
+./scripts/restore.ps1
+```
+
+Para subir a API em `http://localhost:8000`:
+
+```powershell
+./run.ps1
+```
+
+O `.env` e os bancos em `storage/` são ignorados pelo Git. Os arquivos em `dados/` são somente a fonte inicial e não devem ser alterados.
 
 O Residencial Aurora vai ganhar um assistente no aplicativo dos moradores. Pelo chat, cada morador reserva o salão de festas, a churrasqueira e a quadra, cancela as próprias reservas, autoriza a entrada de visitantes e tira dúvidas sobre o regulamento interno.
 
